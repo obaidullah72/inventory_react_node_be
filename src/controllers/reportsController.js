@@ -36,4 +36,70 @@ export async function salesReport(req, res) {
   res.json({ data });
 }
 
+export async function graphStats(req, res) {
+  try {
+    const { from, to } = req.query;
+    
+    // Build match filter for date range
+    const matchFilter = {};
+    if (from || to) {
+      matchFilter.date = {};
+      if (from) matchFilter.date.$gte = new Date(from);
+      if (to) matchFilter.date.$lte = new Date(to);
+    }
+
+    // Aggregate sales by month
+    const salesData = await Invoice.aggregate([
+      { $match: { ...matchFilter, type: 'sales' } },
+      {
+        $group: {
+          _id: { $dateToString: { format: '%Y-%m', date: '$date' } },
+          total: { $sum: '$total' },
+        },
+      },
+      { $sort: { _id: 1 } },
+    ]);
+
+    // Aggregate purchases by month
+    const purchasesData = await Invoice.aggregate([
+      { $match: { ...matchFilter, type: 'purchase' } },
+      {
+        $group: {
+          _id: { $dateToString: { format: '%Y-%m', date: '$date' } },
+          total: { $sum: '$total' },
+        },
+      },
+      { $sort: { _id: 1 } },
+    ]);
+
+    // Convert to maps for easier lookup
+    const salesMap = new Map(salesData.map(item => [item._id, item.total]));
+    const purchasesMap = new Map(purchasesData.map(item => [item._id, item.total]));
+
+    // Get all unique months
+    const allMonths = new Set([...salesMap.keys(), ...purchasesMap.keys()]);
+    const sortedMonths = Array.from(allMonths).sort();
+
+    // Build the result array
+    const stats = sortedMonths.map(month => {
+      const sales = salesMap.get(month) || 0;
+      const purchases = purchasesMap.get(month) || 0;
+      const profitLoss = sales - purchases;
+      
+      return {
+        month,
+        sales,
+        purchases,
+        profit: profitLoss > 0 ? profitLoss : 0,
+        loss: profitLoss < 0 ? Math.abs(profitLoss) : 0,
+        profitLoss, // Net amount (can be positive or negative)
+      };
+    });
+
+    res.json({ data: stats });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+}
+
 
